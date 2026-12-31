@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>성남 특수학급·특수학교 설치 현황 (2027.1.1.)</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://t1.kakaocdn.net/kakao_js_sdk/2.8.5/kakao.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Noto Sans KR',sans-serif;background:#f5f6f8;color:#222;display:flex;flex-direction:column;height:100vh;height:100dvh}
+header{background:#fff;border-bottom:1px solid #e2e5ea;padding:8px 14px}h1{font-size:1rem}.sub{font-size:.7rem;color:#6b7280}.note{font-size:.62rem;color:#6b7280;margin-top:3px}
+#stats{display:flex;gap:14px;font-size:.7rem;color:#6b7280;margin-top:4px}#stats b{color:#2563eb;font-size:1rem;margin-right:2px}
+#tools{background:#fff;padding:8px 10px;display:flex;flex-wrap:wrap;gap:6px}
+input,button{font:inherit;font-size:.8rem;border:1px solid #d1d5db;border-radius:8px;padding:7px 10px;background:#fff}input{flex:1;min-width:140px}button{cursor:pointer}
+.f{border-radius:99px;font-size:.72rem;padding:4px 10px}.f.off{opacity:.35}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
+#msg{font-size:.72rem;background:#fef3c7;padding:6px 12px;display:none}
+main{flex:1;display:flex;min-height:0}#map{flex:1}#list{width:320px;overflow-y:auto;background:#fff;border-left:1px solid #e5e7eb}
+.it{padding:9px 12px;border-bottom:1px solid #f0f1f3;cursor:pointer;font-size:.72rem;color:#4b5563}.it b{font-size:.85rem;color:#111}.it.on{background:#eff6ff}.it a{color:#2563eb;margin-right:10px}.dist{float:right;color:#dc2626;font-weight:700}
+.lb{background:#fff;border:1px solid #d1d5db;border-radius:6px;padding:1px 6px;font-size:11px;font-weight:600;white-space:nowrap}
+@media(max-width:700px){main{flex-direction:column}#list{width:100%;height:38%;border-left:0}.note{display:none}}
+</style></head><body>
+<header><h1>성남 특수학급·특수학교 설치 현황</h1><div class="sub">2027. 1. 1. 기준 | 성남특수교육지원센터</div>
+<div class="note">열람용 정보이며 법적 효력이 없습니다. 거리는 직선거리(추정값)이며, 배치는 특수교육지원센터에 문의하세요.</div><div id="stats"></div></header>
+<div id="tools">
+<input id="q" placeholder="🔍 학교명 검색"><input id="addr" placeholder="🏠 우리집 주소 · 아파트명"><button id="ab">검색</button><button id="gps">📍 내 위치</button><button id="share" hidden>💬 카톡 공유</button>
+<div id="filters" style="width:100%"></div></div>
+<div id="msg"></div>
+<main><div id="map"></div><div id="list"></div></main>
+<script>
+// ▼ 여기에 성남센터 명의로 발급한 카카오 JavaScript 키를 넣으세요
+var KAKAO_KEY='73884f8245bcffcd89e12f453a6184d4';
+var COLORS={'특수학교':'#64748b','유치원':'#16a34a','초등학교':'#2563eb','중학교':'#db2777','고등학교':'#d97706'};
+var S=[],on=new Set(Object.keys(COLORS)),home=null,map,geo,places,sel=null,preview=false,homeOv;
+var $=function(i){return document.getElementById(i)};
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function say(t){$('msg').textContent=t;$('msg').style.display=t?'block':'none'}
+function num(v){return Number(v)||0}
+function load(buf){
+  var rows=XLSX.utils.sheet_to_json(XLSX.read(buf,{type:'array'}).Sheets['학교현황']);
+  S.forEach(function(s){if(s.mk){s.mk.setMap(null);s.lb.setMap(null)}});
+  S=rows.filter(function(r){return r['학교명']&&COLORS[r['학교급']]}).map(function(r){return {type:r['학교급'],name:String(r['학교명']),addr:r['주소']||'',tel:r['전화']||'',cls:num(r['특수학급수']),icls:num(r['순회학급수']),stu:num(r['특수학급 학생수']),istu:num(r['순회 학생수']),memo:r['비고']||'',lat:num(r['위도(선택)']),lng:num(r['경도(선택)'])}});
+  var has=S.filter(function(s){return s.cls+s.icls+s.stu+s.istu>0});
+  preview=!has.length; if(!preview)S=has;
+  say(preview?'미리보기: 학급·학생 수가 아직 없어 전체 학교 명단을 보여줍니다. data.xlsx를 채워 주세요.':'');
+  render(); if(map)locate(0);
+}
+function dist(s){if(!home||!s.lat)return null;var R=6371,p=Math.PI/180,a=Math.pow(Math.sin((s.lat-home.lat)*p/2),2)+Math.cos(home.lat*p)*Math.cos(s.lat*p)*Math.pow(Math.sin((s.lng-home.lng)*p/2),2);return 2*R*Math.asin(Math.sqrt(a))}
+function shown(){var q=$('q').value.trim();return S.filter(function(s){return on.has(s.type)&&s.name.indexOf(q)>=0})}
+function info(s){return preview?'현황 미입력':'특수학급 '+s.cls+'학급 · '+s.stu+'명'+(s.icls||s.istu?' / 순회 '+s.icls+'학급 · '+s.istu+'명':'')}
+function render(){
+  var L=shown();if(home)L.sort(function(a,b){var x=dist(a),y=dist(b);return (x==null?1e9:x)-(y==null?1e9:y)});
+  var c=0,t=0;L.forEach(function(s){c+=s.cls+s.icls;t+=s.stu+s.istu});
+  $('stats').innerHTML='<span><b>'+L.length+'</b>'+(preview?'학교':'설치교')+'</span><span><b>'+(preview?'-':c)+'</b>학급</span><span><b>'+(preview?'-':t)+'</b>학생</span>';
+  $('list').innerHTML=L.map(function(s){var d=dist(s);return '<div class="it'+(s===sel?' on':'')+'" data-i="'+S.indexOf(s)+'">'+(d==null?'':'<span class="dist">'+d.toFixed(1)+'km</span>')+'<span class="dot" style="background:'+COLORS[s.type]+'"></span><b>'+esc(s.name)+'</b> '+esc(s.memo)+'<br>'+info(s)+(s===sel?'<br>'+esc(s.addr)+'<br><a href="tel:'+esc(s.tel)+'">📞 '+esc(s.tel)+'</a><br><a target="_blank" rel="noopener" href="https://map.kakao.com/link/'+(s.lat?'to/'+encodeURIComponent(s.name)+','+s.lat+','+s.lng:'search/'+encodeURIComponent(s.addr))+'">🚗 카카오맵 길찾기</a>':'')+'</div>'}).join('')||'<div class="it">검색 결과가 없습니다.</div>';
+  if(map)S.forEach(function(s){if(!s.mk)return;var v=L.indexOf(s)>=0?map:null;s.mk.setMap(v);s.lb.setMap(v&&(map.getLevel()<=5||s===sel)?map:null)});
+}
+function pick(s){sel=s;render();if(map&&s.lat){map.setLevel(3);map.setCenter(new kakao.maps.LatLng(s.lat,s.lng));render()}var e=document.querySelector('.it.on');if(e)e.scrollIntoView({block:'nearest'})}
+function marker(s){
+  var p=new kakao.maps.LatLng(s.lat,s.lng),svg='<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><circle cx="10" cy="10" r="8" fill="'+COLORS[s.type]+'" stroke="#fff" stroke-width="2"/></svg>';
+  s.mk=new kakao.maps.Marker({position:p,image:new kakao.maps.MarkerImage('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg),new kakao.maps.Size(20,20))});
+  s.lb=new kakao.maps.CustomOverlay({position:p,content:'<div class="lb">'+esc(s.name)+'</div>',yAnchor:2});
+  kakao.maps.event.addListener(s.mk,'click',function(){pick(s)});
+}
+function locate(i){ // 주소 → 좌표 (결과는 브라우저에 저장)
+  if(i>=S.length){render();return}
+  var s=S[i],k='g:'+s.addr,c;
+  try{c=JSON.parse(localStorage.getItem(k))}catch(e){}
+  if(!s.lat&&c){s.lat=c[0];s.lng=c[1]}
+  if(s.lat){marker(s);return locate(i+1)}
+  geo.addressSearch(s.addr,function(d,st){
+    if(st===kakao.maps.services.Status.OK){s.lat=+d[0].y;s.lng=+d[0].x;try{localStorage.setItem(k,JSON.stringify([s.lat,s.lng]))}catch(e){}marker(s)}
+    else say('주소를 찾지 못한 학교가 있습니다: '+s.name+' (엑셀의 위도·경도 칸에 직접 입력할 수 있어요)');
+    locate(i+1)});
+}
+function setHome(lat,lng){home={lat:lat,lng:lng};if(map){var p=new kakao.maps.LatLng(lat,lng);if(homeOv)homeOv.setMap(null);homeOv=new kakao.maps.CustomOverlay({map:map,position:p,content:'<div class="lb" style="background:#ef4444;color:#fff">우리집</div>'});map.setCenter(p);map.setLevel(5)}render()}
+$('filters').innerHTML=Object.keys(COLORS).map(function(t){return '<button class="f" data-t="'+t+'"><span class="dot" style="background:'+COLORS[t]+'"></span>'+t+'</button> '}).join('');
+$('filters').onclick=function(e){var b=e.target.closest('.f');if(!b)return;var t=b.dataset.t;on.has(t)?on.delete(t):on.add(t);b.classList.toggle('off');render()};
+$('list').onclick=function(e){if(e.target.closest('a'))return;var d=e.target.closest('[data-i]');if(d)pick(S[d.dataset.i])};
+$('q').oninput=render;
+$('ab').onclick=function(){var q=$('addr').value.trim();if(!q)return;if(!places)return say('주소 검색은 카카오 키를 넣은 뒤 사용할 수 있습니다. "내 위치"는 지도 좌표가 있으면 동작합니다.');
+  geo.addressSearch(q,function(d,st){if(st==='OK')return setHome(+d[0].y,+d[0].x);places.keywordSearch('성남 '+q,function(d,st){if(st==='OK')setHome(+d[0].y,+d[0].x);else say('검색 결과가 없습니다.')})})};
+$('addr').onkeydown=function(e){if(e.key==='Enter')$('ab').click()};
+$('gps').onclick=function(){if(!navigator.geolocation)return say('위치 기능을 지원하지 않는 브라우저입니다.');navigator.geolocation.getCurrentPosition(function(p){setHome(p.coords.latitude,p.coords.longitude)},function(){say('위치를 가져올 수 없습니다. 위치 권한을 확인해 주세요.')})};
+// 카카오톡 공유 (kakao.js): 선택한 학교가 있으면 그 학교 정보를 함께 보냅니다
+function initShare(){
+  if(!KAKAO_KEY||!window.Kakao)return;
+  try{if(!Kakao.isInitialized())Kakao.init(KAKAO_KEY)}catch(e){return say('카카오톡 공유를 준비하지 못했습니다. 키를 확인해 주세요.')}
+  $('share').hidden=false;
+  $('share').onclick=function(){
+    var url=location.href.split('#')[0],t='성남 특수학급·특수학교 설치 현황 (2027.1.1.)';
+    if(sel)t=sel.name+'\n'+info(sel)+'\n'+sel.addr+(sel.tel?'\n'+sel.tel:'');
+    try{Kakao.Share.sendDefault({objectType:'text',text:t.slice(0,200),link:{webUrl:url,mobileWebUrl:url}})}
+    catch(e){say('카카오톡 공유에 실패했습니다. 키와 도메인 등록을 확인해 주세요.')}
+  };
+}
+initShare();
+function start(){
+  fetch('data.xlsx',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.arrayBuffer()}).then(load).catch(function(){
+    $('list').innerHTML='<div class="it">data.xlsx를 선택하면 미리 볼 수 있습니다.<br><input type="file" id="file" accept=".xlsx"></div>';
+    $('file').onchange=function(e){e.target.files[0].arrayBuffer().then(load)}});
+}
+if(KAKAO_KEY){var sc=document.createElement('script');sc.src='https://dapi.kakao.com/v2/maps/sdk.js?appkey='+KAKAO_KEY+'&libraries=services&autoload=false';
+  sc.onload=function(){kakao.maps.load(function(){map=new kakao.maps.Map($('map'),{center:new kakao.maps.LatLng(37.41,127.13),level:7});geo=new kakao.maps.services.Geocoder();places=new kakao.maps.services.Places();kakao.maps.event.addListener(map,'zoom_changed',render);start()})};
+  sc.onerror=function(){$('map').textContent='지도를 불러오지 못했습니다. 키와 도메인 등록을 확인하세요.';start()};document.head.appendChild(sc)}
+else{$('map').innerHTML='<p style="padding:20px;font-size:.8rem;color:#6b7280">카카오 JavaScript 키를 넣으면 여기에 지도가 표시됩니다.<br>지금은 목록·검색·필터만 동작합니다.</p>';start()}
+</script></body></html>
